@@ -1,0 +1,21 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-navy: #172033;
+  --color-accent: #F97316;
+  --color-accent-hover: #EA580C;
+  --color-surface: #F3F4F6;
+  --color-success: #16A34A;
+  --color-muted: #64748B;
+}
+
+@layer base {
+  body {
+    @apply bg-white text-navy antialiased transition-colors duration-200;
+  }
+  .dark body {
+    @apply bg-[#0F172A] text-gray-100;
+  }
+}
