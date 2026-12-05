@@ -41,7 +41,8 @@ import AdminPage from './pages/AdminPage';
 /* ============================================================================
 1. KONSTANTALAR VA SOZLAMALAR
 ============================================================================ */
-const API_URL = 'http://localhost:5000/api/listings';
+const BASE_API = (import.meta.env.VITE_API_URL || 'http://localhost:5000').replace(/\/$/, '');
+const API_URL = `${BASE_API}/api/listings`;
 
 const INPUT_CLASS =
   'w-full px-3.5 py-2.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-accent';
@@ -188,8 +189,12 @@ const UI_TEXT = {
     roleSeller: "Sotuvchi / do'kon egasi",
     roleMaster: 'Usta / avto-servis',
     roleDriver: 'Haydovchi (yuk tashuvchi)',
-    smsCodeLabel: 'SMS kod *',
-    testCodeNote: 'Sinov rejimi / Тест: ',
+    smsCodeLabel: 'Tasdiqlash kodi *',
+    tgSentDirectly: '4 xonali tasdiqlash kodi Telegram botingizga yuborildi:',
+    tgFirstTimeNote: 'Kodni olish uchun Telegram botga kirib «📱 Telefon raqamni yuborish» tugmasini bosing:',
+    tgOpenBotBtn: 'Telegram botni ochish',
+    changePhoneBtn: "Raqamni o'zgartirish",
+    errOtpInvalid: "Kod noto'g'ri yoki muddati tugagan.",
     yearVal: 'yil',
     kmVal: 'km',
     tonVal: 't',
@@ -222,7 +227,7 @@ const UI_TEXT = {
     errWorkHours: 'Ish vaqtini kiriting.',
     errTitle: "E'lon sarlavhasini kiriting.",
     errPrice: 'Narxni kiriting.',
-    errDescription: 'Batafsil tavsif yozing.',
+    errDescription: 'Bataфsil tavsif yozing.',
     errName: 'Ismni kiriting.',
     errPhone: "To'liq raqam kiriting: +998 90 123 45 67",
   },
@@ -258,8 +263,12 @@ const UI_TEXT = {
     roleSeller: 'Продавец / владелец магазина',
     roleMaster: 'Мастер / автосервис',
     roleDriver: 'Водитель (грузоперевозки)',
-    smsCodeLabel: 'SMS-код *',
-    testCodeNote: 'Тестовый режим / Sinov: ',
+    smsCodeLabel: 'Код подтверждения *',
+    tgSentDirectly: '4-значный код отправлен в ваш Telegram-бот:',
+    tgFirstTimeNote: 'Чтобы получить код, перейдите в Telegram-бот и нажмите «📱 Telefon raqamni yuborish»:',
+    tgOpenBotBtn: 'Открыть Telegram-бот',
+    changePhoneBtn: 'Изменить номер',
+    errOtpInvalid: 'Неверный код или срок его действия истёк.',
     yearVal: 'г.',
     kmVal: 'км',
     tonVal: 'т',
@@ -328,8 +337,12 @@ const UI_TEXT = {
     roleSeller: 'Сотувчи / дўкон эгаси',
     roleMaster: 'Уста / авто-сервис',
     roleDriver: 'Ҳайдовчи (юк ташувчи)',
-    smsCodeLabel: 'SMS код *',
-    testCodeNote: 'Синов режими / Тест: ',
+    smsCodeLabel: 'Тасдиқлаш коди *',
+    tgSentDirectly: '4 хонали тасдиқлаш коди Telegram ботингизга юборилди:',
+    tgFirstTimeNote: 'Кодни олиш учун Telegram ботга кириб «📱 Telefon raqamni yuborish» тугмасини босинг:',
+    tgOpenBotBtn: 'Telegram ботни очиш',
+    changePhoneBtn: 'Рақамни ўзгартириш',
+    errOtpInvalid: 'Код нотўғри ёки муддати тугаган.',
     yearVal: 'йил',
     kmVal: 'км',
     tonVal: 'т',
@@ -2034,7 +2047,7 @@ function FavoritesPage({ listings, favorites, onToggleLike }) {
   );
 }
 
-/* --- 4.6 SHAXSIY KABINET VA SMS AUTH --- */
+/* --- 4.6 SHAXSIY KABINET VA TELEGRAM OTP AUTH --- */
 function ProfilePage({ user, setUser, listings, onDelete, onUpgrade }) {
   const { t } = useLang();
   const { ui } = useFormText();
@@ -2044,11 +2057,48 @@ function ProfilePage({ user, setUser, listings, onDelete, onUpgrade }) {
   const [fullName, setFullName] = useState('');
   const [district, setDistrict] = useState(FERGANA_DISTRICTS[0]);
   const [role, setRole] = useState("Sotuvchi / do'kon egasi");
+  const [loading, setLoading] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [sentDirectly, setSentDirectly] = useState(false);
+  const [botUsername, setBotUsername] = useState('avtomax_kod_bot');
 
-  const handleAuth = (e) => {
+  const handleAuth = async (e) => {
     e.preventDefault();
-    if (step === 1) setStep(2);
-    else setUser({ phone, fullName, district, role });
+    if (loading) return;
+    setLoading(true);
+    setAuthError('');
+
+    try {
+      if (step === 1) {
+        const res = await fetch(`${BASE_API}/api/auth/send-code`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || ui('errPhone'));
+        }
+        setSentDirectly(Boolean(data.sentDirectly));
+        setBotUsername(data.botUsername || 'avtomax_kod_bot');
+        setStep(2);
+      } else {
+        const res = await fetch(`${BASE_API}/api/auth/verify-code`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone, code: otp, fullName, district, role }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || ui('errOtpInvalid'));
+        }
+        setUser(data.user || { phone, fullName, district, role });
+      }
+    } catch (err) {
+      setAuthError(err.message || ui('errOtpInvalid'));
+    } finally {
+      setLoading(false);
+    }
   };
 
   if (!user) {
@@ -2060,6 +2110,12 @@ function ProfilePage({ user, setUser, listings, onDelete, onUpgrade }) {
             <h1 className="text-xl font-bold">{t('authTitle')}</h1>
             <p className="text-xs text-muted mt-1">{t('authSubtitle')}</p>
           </div>
+
+          {authError && (
+            <div className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs p-3 rounded-lg">
+              {authError}
+            </div>
+          )}
 
           <form onSubmit={handleAuth} className="space-y-4">
             {step === 1 ? (
@@ -2106,15 +2162,42 @@ function ProfilePage({ user, setUser, listings, onDelete, onUpgrade }) {
                     <option value="Haydovchi (yuk tashuvchi)">{ui('roleDriver')}</option>
                   </select>
                 </div>
-                <button type="submit" className="w-full bg-accent hover:bg-accent-hover text-white font-semibold py-3 rounded-xl cursor-pointer">
-                  {t('getSms')}
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full bg-accent hover:bg-accent-hover disabled:opacity-60 text-white font-semibold py-3 rounded-xl cursor-pointer"
+                >
+                  {loading ? '...' : t('getSms')}
                 </button>
               </>
             ) : (
               <>
-                <div className="bg-accent/10 text-accent text-xs p-3 rounded-lg">
-                  {ui('testCodeNote')}<b>1234</b>
-                </div>
+                {sentDirectly ? (
+                  <div className="bg-green-500/10 border border-green-500/30 text-success text-xs p-3.5 rounded-xl space-y-1">
+                    <p>{ui('tgSentDirectly')}</p>
+                    <a
+                      href={`https://t.me/${botUsername}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-bold underline inline-flex items-center gap-1"
+                    >
+                      <Send className="w-3.5 h-3.5" /> @{botUsername}
+                    </a>
+                  </div>
+                ) : (
+                  <div className="bg-[#229ED9]/10 border border-[#229ED9]/30 text-xs p-3.5 rounded-xl space-y-2.5">
+                    <p className="text-navy dark:text-gray-200">{ui('tgFirstTimeNote')}</p>
+                    <a
+                      href={`https://t.me/${botUsername}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="w-full flex items-center justify-center gap-2 bg-[#229ED9] hover:opacity-90 text-white font-semibold py-2.5 rounded-lg transition"
+                    >
+                      <Send className="w-4 h-4" /> {ui('tgOpenBotBtn')} (@{botUsername})
+                    </a>
+                  </div>
+                )}
+
                 <div>
                   <label className="text-xs text-muted">{ui('smsCodeLabel')}</label>
                   <input
@@ -2124,12 +2207,27 @@ function ProfilePage({ user, setUser, listings, onDelete, onUpgrade }) {
                     onChange={(e) => setOtp(e.target.value)}
                     onInvalid={(e) => setRequiredMsg(e, ui('errRequired'))}
                     onInput={clearRequiredMsg}
-                    placeholder="1234"
-                    className={`${INPUT_CLASS} text-center tracking-widest font-bold`}
+                    placeholder="0000"
+                    className={`${INPUT_CLASS} text-center tracking-widest font-bold text-lg`}
                   />
                 </div>
-                <button type="submit" className="w-full bg-success text-white font-semibold py-3 rounded-xl cursor-pointer">
-                  {t('confirmLogin')}
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full bg-success hover:opacity-90 disabled:opacity-60 text-white font-semibold py-3 rounded-xl cursor-pointer"
+                >
+                  {loading ? '...' : t('confirmLogin')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep(1);
+                    setOtp('');
+                    setAuthError('');
+                  }}
+                  className="w-full text-xs text-muted hover:text-accent underline cursor-pointer"
+                >
+                  {ui('changePhoneBtn')}
                 </button>
               </>
             )}
