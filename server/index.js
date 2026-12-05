@@ -69,6 +69,8 @@ function generateOtp() {
 // Telegram Bot API yordamchi funksiyasi
 const BOT_TOKEN = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
 const BOT_USERNAME = 'avtomax_kod_bot';
+const BACKEND_URL = (process.env.BACKEND_URL || 'https://avtomax-backend.onrender.com').replace(/\/$/, '');
+const FRONTEND_URL = (process.env.FRONTEND_URL || 'https://avtomax.onrender.com').replace(/\/$/, '');
 
 async function tgApi(method, body) {
   if (!BOT_TOKEN) return null;
@@ -145,11 +147,239 @@ async function pollTelegramBot() {
       }
     }
   } catch {
-    // Tarmoqda vaqtinchalik uzilish bo'lsa 3 soniyadan keyin davom etadi
+    // Tarmoqda vaqtinchalik uzilish bo'lsa 1.5 soniyadan keyin davom etadi
   }
   setTimeout(pollTelegramBot, 1500);
 }
 if (BOT_TOKEN) pollTelegramBot();
+
+/* ============================================================================
+   TELEGRAM KANAL VA INSTAGRAMGA PARALEL POST CHIQARISH MODULI
+   ============================================================================ */
+const escapeHtml = (str = '') =>
+  String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+const normalizeImageUrl = (url) => {
+  if (!url || typeof url !== 'string') return null;
+  if (url.startsWith('http://') || url.startsWith('https://')) return url;
+  if (url.startsWith('/')) return `${BACKEND_URL}${url}`;
+  return null;
+};
+
+const getAdImages = (ad) => {
+  const raw = Array.isArray(ad.images) && ad.images.length > 0 ? ad.images : [ad.image];
+  return raw.map(normalizeImageUrl).filter(Boolean).slice(0, 10);
+};
+
+const formatAdPrice = (price, currency) => {
+  const num = Number(price || 0).toLocaleString('ru-RU');
+  return currency === 'USD' ? `$${num}` : `${num} so'm`;
+};
+
+const buildTelegramCaption = (ad) => {
+  const priceText = formatAdPrice(ad.price, ad.currency);
+  const link = `${FRONTEND_URL}/listing/${ad.id}`;
+  const desc = ad.description ? `\n📝 ${escapeHtml(ad.description.slice(0, 260))}` : '';
+
+  const text = [
+    `🚗 <b>${escapeHtml(ad.title)}</b>`,
+    ``,
+    `💰 <b>Narxi:</b> ${escapeHtml(priceText)}`,
+    ad.specs ? `⚙️ <b>Parametrlar:</b> ${escapeHtml(ad.specs)}` : '',
+    `📍 <b>Hudud:</b> ${escapeHtml(ad.district)}`,
+    `📞 <b>Aloqa:</b> ${escapeHtml(ad.phone)}`,
+    desc,
+    ``,
+    `🔗 <a href="${link}">Saytda batafsil ko'rish</a> | @${BOT_USERNAME}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return text.slice(0, 1000);
+};
+
+const buildInstagramCaption = (ad) => {
+  const priceText = formatAdPrice(ad.price, ad.currency);
+  const link = `${FRONTEND_URL}/listing/${ad.id}`;
+
+  return [
+    `🚗 ${ad.title}`,
+    ``,
+    `💰 Narxi: ${priceText}`,
+    ad.specs ? `⚙️ ${ad.specs}` : '',
+    `📍 Hudud: ${ad.district}`,
+    `📞 Telefon: ${ad.phone}`,
+    ad.description ? `\n${ad.description.slice(0, 400)}` : '',
+    ``,
+    `🌐 Batafsil: ${link}`,
+    `#AVTOMAX #Fargona #AvtoBozor #MashinaBozor #Uzbekistan`,
+  ]
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 2100);
+};
+
+async function publishToTelegramChannel(ad) {
+  const channelId = (process.env.TELEGRAM_CHANNEL_ID || '').trim();
+  if (!BOT_TOKEN || !channelId) {
+    return { ok: false, skipped: true, reason: 'TELEGRAM_CHANNEL_ID kiritilmagan' };
+  }
+
+  const images = getAdImages(ad);
+  const caption = buildTelegramCaption(ad);
+
+  if (images.length > 1) {
+    const media = images.map((url, idx) => ({
+      type: 'photo',
+      media: url,
+      ...(idx === 0 ? { caption, parse_mode: 'HTML' } : {}),
+    }));
+    const data = await tgApi('sendMediaGroup', { chat_id: channelId, media });
+    if (!data || !data.ok) throw new Error(data?.description || 'Telegram sendMediaGroup xatosi');
+    return { ok: true };
+  }
+
+  if (images.length === 1) {
+    const data = await tgApi('sendPhoto', {
+      chat_id: channelId,
+      photo: images[0],
+      caption,
+      parse_mode: 'HTML',
+    });
+    if (!data || !data.ok) throw new Error(data?.description || 'Telegram sendPhoto xatosi');
+    return { ok: true };
+  }
+
+  const data = await tgApi('sendMessage', {
+    chat_id: channelId,
+    text: caption,
+    parse_mode: 'HTML',
+  });
+  if (!data || !data.ok) throw new Error(data?.description || 'Telegram sendMessage xatosi');
+  return { ok: true };
+}
+
+async function waitForIgContainer(containerId, accessToken) {
+  for (let i = 0; i < 8; i++) {
+    await new Promise((r) => setTimeout(r, 1500));
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${containerId}?fields=status_code&access_token=${accessToken}`
+    );
+    const data = await res.json();
+    if (data.status_code === 'FINISHED') return;
+    if (data.status_code === 'ERROR') throw new Error('Instagram rasmni qayta ishlay olmadi');
+  }
+}
+
+async function publishToInstagram(ad) {
+  const igAccountId = (process.env.INSTAGRAM_ACCOUNT_ID || '').trim();
+  const accessToken = (process.env.INSTAGRAM_ACCESS_TOKEN || '').trim();
+
+  if (!igAccountId || !accessToken) {
+    return { ok: false, skipped: true, reason: 'INSTAGRAM kalitlari kiritilmagan' };
+  }
+
+  const images = getAdImages(ad);
+  if (images.length === 0) {
+    return { ok: false, skipped: true, reason: "E'londa rasm yo'q" };
+  }
+
+  const caption = buildInstagramCaption(ad);
+  const graphBase = `https://graph.facebook.com/v21.0/${igAccountId}`;
+  let creationId;
+
+  if (images.length === 1) {
+    const createRes = await fetch(`${graphBase}/media`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        image_url: images[0],
+        caption,
+        access_token: accessToken,
+      }),
+    });
+    const createData = await createRes.json();
+    if (!createData.id) {
+      throw new Error(createData.error?.message || 'Instagram media yaratishda xato');
+    }
+    creationId = createData.id;
+  } else {
+    const childIds = [];
+    for (const imgUrl of images) {
+      const itemRes = await fetch(`${graphBase}/media`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          image_url: imgUrl,
+          is_carousel_item: true,
+          access_token: accessToken,
+        }),
+      });
+      const itemData = await itemRes.json();
+      if (!itemData.id) {
+        throw new Error(itemData.error?.message || 'Instagram karusel element xatosi');
+      }
+      childIds.push(itemData.id);
+    }
+
+    const carouselRes = await fetch(`${graphBase}/media`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        media_type: 'CAROUSEL',
+        children: childIds.join(','),
+        caption,
+        access_token: accessToken,
+      }),
+    });
+    const carouselData = await carouselRes.json();
+    if (!carouselData.id) {
+      throw new Error(carouselData.error?.message || 'Instagram karusel yaratishda xato');
+    }
+    creationId = carouselData.id;
+  }
+
+  await waitForIgContainer(creationId, accessToken);
+
+  const publishRes = await fetch(`${graphBase}/media_publish`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      creation_id: creationId,
+      access_token: accessToken,
+    }),
+  });
+  const publishData = await publishRes.json();
+  if (!publishData.id) {
+    throw new Error(publishData.error?.message || 'Instagram chop etish xatosi');
+  }
+
+  return { ok: true, postId: publishData.id };
+}
+
+async function publishListingToSocials(ad) {
+  const [tgResult, igResult] = await Promise.allSettled([
+    publishToTelegramChannel(ad),
+    publishToInstagram(ad),
+  ]);
+
+  const summary = {
+    telegram:
+      tgResult.status === 'fulfilled'
+        ? tgResult.value
+        : { ok: false, error: tgResult.reason?.message },
+    instagram:
+      igResult.status === 'fulfilled'
+        ? igResult.value
+        : { ok: false, error: igResult.reason?.message },
+  };
+
+  console.log(`Ijtimoiy tarmoqlar natijasi (ID #${ad.id}):`, JSON.stringify(summary));
+  return summary;
+}
 
 // Baza qatorini React formatiga moslash
 const formatRow = (r) => ({
@@ -221,14 +451,21 @@ app.post('/api/listings', upload.array('photos', 10), async (req, res) => {
   }
 });
 
-// 3. Admin: E'lonni tasdiqlash
+// 3. Admin: E'lonni tasdiqlash + Telegram va Instagramga paralel chiqarish
 app.patch('/api/listings/:id/approve', async (req, res) => {
   try {
     const result = await pool.query(
       `UPDATE listings SET status = 'approved', verified = true WHERE id = $1 RETURNING *`,
       [req.params.id]
     );
-    res.json(formatRow(result.rows[0]));
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: "E'lon topilmadi" });
+    }
+
+    const approvedAd = formatRow(result.rows[0]);
+    const socialResults = await publishListingToSocials(approvedAd);
+
+    res.json({ ...approvedAd, socialResults });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
