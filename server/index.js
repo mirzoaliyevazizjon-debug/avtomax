@@ -179,17 +179,69 @@ const formatAdPrice = (price, currency) => {
   return currency === 'USD' ? `$${num}` : `${num} so'm`;
 };
 
+const parseAdDetails = (ad) => {
+  let d = ad.details || {};
+  if (typeof d === 'string') {
+    try {
+      d = JSON.parse(d);
+    } catch {
+      d = {};
+    }
+  }
+
+  const specsParts = String(ad.specs || '')
+    .split('•')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  let year = d.year || d.Yili || '';
+  let mileage = d.mileage || d['Yurgan masofasi'] || '';
+  let transmission = d.transmission || d['Uzatmalar qutisi'] || '';
+  let kraska = d.kraska || d['Kraska holati'] || '';
+  const extraParts = [];
+
+  for (const part of specsParts) {
+    if (!year && /^\d{4}\s*yil$/i.test(part)) {
+      year = part;
+    } else if (!mileage && /km$/i.test(part)) {
+      mileage = part;
+    } else if (!transmission && /^(avtomat|mexanika|variator|robot)/i.test(part)) {
+      transmission = part;
+    } else if (!kraska && /(kraska|petno|detal|bo'yalgan|boyalgan)/i.test(part)) {
+      kraska = part;
+    } else if (
+      !/^\d{4}\s*yil$/i.test(part) &&
+      !/km$/i.test(part) &&
+      !/^(avtomat|mexanika|variator|robot)/i.test(part) &&
+      !/(kraska|petno|detal|bo'yalgan|boyalgan)/i.test(part)
+    ) {
+      extraParts.push(part);
+    }
+  }
+
+  if (year && !/yil/i.test(String(year))) year = `${year} yil`;
+  if (mileage && !/km/i.test(String(mileage))) mileage = `${mileage} km`;
+
+  return { year, mileage, transmission, kraska, extraParts };
+};
+
 const buildTelegramCaption = (ad) => {
   const priceText = formatAdPrice(ad.price, ad.currency);
   const link = `${FRONTEND_URL}/listing/${ad.id}`;
   const desc = ad.description ? `\n📝 ${escapeHtml(ad.description.slice(0, 260))}` : '';
+  const { year, mileage, transmission, kraska, extraParts } = parseAdDetails(ad);
 
   const text = [
     `🚗 <b>${escapeHtml(ad.title)}</b>`,
     ``,
     `💰 <b>Narxi:</b> ${escapeHtml(priceText)}`,
-    ad.specs ? `⚙️ <b>Parametrlar:</b> ${escapeHtml(ad.specs)}` : '',
+    year ? `📅 <b>Yili:</b> ${escapeHtml(year)}` : '',
+    mileage ? `🛣 <b>Yurgan masofasi:</b> ${escapeHtml(mileage)}` : '',
+    transmission ? `⚙️ <b>Uzatmalar qutisi:</b> ${escapeHtml(transmission)}` : '',
+    kraska ? `🎨 <b>Kraska holati:</b> ${escapeHtml(kraska)}` : '',
+    extraParts.length > 0 ? `⚙️ <b>Parametrlar:</b> ${escapeHtml(extraParts.join(' • '))}` : '',
     `📍 <b>Hudud:</b> ${escapeHtml(ad.district)}`,
+    ad.sellerName ? `👤 <b>Egasining nomi:</b> ${escapeHtml(ad.sellerName)}` : '',
     `📞 <b>Aloqa:</b> ${escapeHtml(ad.phone)}`,
     desc,
     ``,
@@ -204,13 +256,19 @@ const buildTelegramCaption = (ad) => {
 const buildInstagramCaption = (ad) => {
   const priceText = formatAdPrice(ad.price, ad.currency);
   const link = `${FRONTEND_URL}/listing/${ad.id}`;
+  const { year, mileage, transmission, kraska, extraParts } = parseAdDetails(ad);
 
   return [
     `🚗 ${ad.title}`,
     ``,
     `💰 Narxi: ${priceText}`,
-    ad.specs ? `⚙️ ${ad.specs}` : '',
+    year ? `📅 Yili: ${year}` : '',
+    mileage ? `🛣 Yurgan masofasi: ${mileage}` : '',
+    transmission ? `⚙️ Uzatmalar qutisi: ${transmission}` : '',
+    kraska ? `🎨 Kraska holati: ${kraska}` : '',
+    extraParts.length > 0 ? `⚙️ Parametrlar: ${extraParts.join(' • ')}` : '',
     `📍 Hudud: ${ad.district}`,
+    ad.sellerName ? `👤 Egasining nomi: ${ad.sellerName}` : '',
     `📞 Telefon: ${ad.phone}`,
     ad.description ? `\n${ad.description.slice(0, 400)}` : '',
     ``,
