@@ -1,3 +1,4 @@
+import GarageMaintenance from './components/GarageMaintenance';
 import { useState, useEffect } from 'react';
 import {
   BrowserRouter,
@@ -2046,7 +2047,6 @@ function FavoritesPage({ listings, favorites, onToggleLike }) {
     </div>
   );
 }
-
 /* --- 4.6 SHAXSIY KABINET VA TELEGRAM OTP AUTH --- */
 function ProfilePage({ user, setUser, listings, onDelete, onUpgrade }) {
   const { t } = useLang();
@@ -2260,6 +2260,12 @@ function ProfilePage({ user, setUser, listings, onDelete, onUpgrade }) {
           <LogOut className="w-4 h-4" /> {t('logout')}
         </button>
       </div>
+
+      <GarageMaintenance
+        onOpenServiceCategory={() => {
+          window.location.href = '/category/service';
+        }}
+      />
 
       <section className="space-y-4">
         <div className="flex items-center justify-between">
@@ -2512,6 +2518,18 @@ export default function App() {
                       onDelete={deleteListing}
                       onUpgrade={upgradeListing}
                     />
+                  }
+                />
+                <Route
+                  path="/garage"
+                  element={
+                    <div className="max-w-5xl mx-auto px-4 py-6">
+                      <GarageMaintenance
+                        onOpenServiceCategory={() => {
+                          window.location.href = '/category/service';
+                        }}
+                      />
+                    </div>
                   }
                 />
                 <Route
