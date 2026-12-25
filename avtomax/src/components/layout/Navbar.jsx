@@ -18,6 +18,7 @@ export default function Navbar() {
         </Link>
 
         <nav className="hidden lg:flex items-center gap-5 text-sm text-gray-200">
+          <Link to="/garage" className="hover:text-accent transition">Garaj</Link>
           <Link to="/category/cars" className="hover:text-accent transition">{t('cars')}</Link>
           <Link to="/category/parts" className="hover:text-accent transition">{t('parts')}</Link>
           <Link to="/category/cargo" className="hover:text-accent transition">{t('cargo')}</Link>
