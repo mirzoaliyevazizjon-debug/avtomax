@@ -931,7 +931,7 @@ function HomePage({ listings, favorites, onToggleLike }) {
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-6 space-y-10">
-      <section className="bg-white dark:bg-navy text-navy dark:text-white border border-gray-200 dark:border-slate-700 rounded-2xl p-6 md:p-8 shadow-sm">
+      <section className="bg-navy text-white rounded-2xl p-6 md:p-8 shadow-lg">
         <h1 className="text-2xl md:text-3xl font-bold">
           {t('heroTitle1')} <span className="text-accent">{t('heroTitleAccent')}</span>
         </h1>
