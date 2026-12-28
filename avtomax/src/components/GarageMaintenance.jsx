@@ -10,6 +10,36 @@ const PRESETS = [
   { title: 'Tormoz kolodkalari', interval_km: 25000, interval_months: 18 },
 ];
 
+const storageKey = (userKey) => `avtomax_garage_${userKey || 'default'}`;
+
+function readLocal(userKey) {
+  try {
+    const raw = localStorage.getItem(storageKey(userKey));
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocal(userKey, list) {
+  try {
+    localStorage.setItem(storageKey(userKey), JSON.stringify(list));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+async function safeJson(res) {
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.includes('application/json')) {
+    throw new Error(`API JSON qaytarmadi (${res.status})`);
+  }
+  const data = await res.json();
+  if (!res.ok) throw new Error(data?.error || `Xato (${res.status})`);
+  return data;
+}
+
 function getStatus(reminder, currentMileage) {
   const nextKm = Number(reminder.next_mileage ?? reminder.nextMileage ?? 0);
   const intervalKm = Number(reminder.interval_km ?? reminder.intervalKm ?? 8000);
@@ -80,6 +110,7 @@ export default function GarageMaintenance({ onOpenServiceCategory, userKey = 'de
   const [vehicles, setVehicles] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [offlineMode, setOfflineMode] = useState(false);
   const [toast, setToast] = useState('');
   const [showAddCar, setShowAddCar] = useState(false);
   const [carForm, setCarForm] = useState({ name: '', year: 2022, mileage: 45000 });
@@ -88,20 +119,30 @@ export default function GarageMaintenance({ onOpenServiceCategory, userKey = 'de
   function notify(msg) {
     setToast(msg);
     window.clearTimeout(notify._t);
-    notify._t = window.setTimeout(() => setToast(''), 2800);
+    notify._t = window.setTimeout(() => setToast(''), 3000);
+  }
+
+  function syncVehicles(nextList, preferId = null) {
+    setVehicles(nextList);
+    writeLocal(userKey, nextList);
+    setSelectedId((prev) => preferId ?? prev ?? nextList[0]?.id ?? null);
   }
 
   async function loadVehicles(preferId = null) {
     setLoading(true);
+    const localList = readLocal(userKey);
     try {
       const res = await fetch(`${API_BASE}/api/vehicles?userKey=${encodeURIComponent(userKey)}`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Yuklab bo‘lmadi');
+      const data = await safeJson(res);
       const list = Array.isArray(data) ? data : [];
-      setVehicles(list);
-      setSelectedId(preferId || selectedId || list[0]?.id || null);
-    } catch (e) {
-      notify(e.message || 'Server bilan aloqa uzildi');
+      setOfflineMode(false);
+      syncVehicles(list, preferId);
+    } catch {
+      setOfflineMode(true);
+      syncVehicles(localList, preferId);
+      if (!localList.length) {
+        notify('Backendda /api/vehicles topilmadi — vaqtincha lokal rejim');
+      }
     } finally {
       setLoading(false);
     }
@@ -142,92 +183,167 @@ export default function GarageMaintenance({ onOpenServiceCategory, userKey = 'de
 
   async function addVehicle(e) {
     e.preventDefault();
-    if (!carForm.name.trim()) return;
-    const res = await fetch(`${API_BASE}/api/vehicles`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        userKey,
-        name: carForm.name.trim(),
-        year: Number(carForm.year) || 2022,
-        mileage: Number(carForm.mileage) || 0,
-      }),
-    });
-    const created = await res.json();
-    if (!res.ok) return notify(created.error || 'Mashina qo‘shilmadi');
-    setCarForm({ name: '', year: 2022, mileage: 0 });
-    setShowAddCar(false);
-    await loadVehicles(created.id);
-    notify('Mashina garajga qo‘shildi');
+    const name = carForm.name.trim();
+    if (!name) return;
+    const year = Number(carForm.year) || 2022;
+    const mileage = Math.max(0, Number(carForm.mileage) || 0);
+
+    try {
+      const res = await fetch(`${API_BASE}/api/vehicles`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userKey, name, year, mileage }),
+      });
+      const created = await safeJson(res);
+      setCarForm({ name: '', year: 2022, mileage: 45000 });
+      setShowAddCar(false);
+      setOfflineMode(false);
+      await loadVehicles(created.id);
+      notify('Mashina bazaga saqlandi');
+    } catch {
+      const localCar = {
+        id: `local-${Date.now()}`,
+        user_key: userKey,
+        name,
+        year,
+        mileage,
+        reminders: [],
+      };
+      const nextList = [localCar, ...vehicles];
+      setOfflineMode(true);
+      syncVehicles(nextList, localCar.id);
+      setCarForm({ name: '', year: 2022, mileage: 45000 });
+      setShowAddCar(false);
+      notify('Backendda API yo‘q — brauzerda saqlandi');
+    }
   }
 
   async function updateMileage(e) {
     e.preventDefault();
     if (!activeCar) return;
-    const res = await fetch(`${API_BASE}/api/vehicles/${activeCar.id}/mileage`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mileage: Number(mileageInput) || 0 }),
-    });
-    const updated = await res.json();
-    if (!res.ok) return notify(updated.error || 'Probeg yangilanmadi');
-    setVehicles((prev) =>
-      prev.map((v) => (v.id === activeCar.id ? { ...v, mileage: updated.mileage } : v))
-    );
-    notify('Probeg yangilandi');
+    const mileage = Math.max(0, Number(mileageInput) || 0);
+
+    try {
+      const res = await fetch(`${API_BASE}/api/vehicles/${activeCar.id}/mileage`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mileage }),
+      });
+      const updated = await safeJson(res);
+      const nextList = vehicles.map((v) =>
+        v.id === activeCar.id ? { ...v, mileage: updated.mileage } : v
+      );
+      syncVehicles(nextList, activeCar.id);
+      notify('Probeg bazada yangilandi');
+    } catch {
+      const nextList = vehicles.map((v) =>
+        v.id === activeCar.id ? { ...v, mileage } : v
+      );
+      setOfflineMode(true);
+      syncVehicles(nextList, activeCar.id);
+      notify('Probeg lokal saqlandi');
+    }
   }
 
   async function addPreset(preset) {
     if (!activeCar) return notify('Avval mashina qo‘shing');
     if (existingTitles.has(preset.title.toLowerCase())) return;
-    const res = await fetch(`${API_BASE}/api/vehicles/${activeCar.id}/reminders`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(preset),
-    });
-    const data = await res.json();
-    if (res.status === 409) return notify('Bu eslatma allaqachon bor');
-    if (!res.ok) return notify(data.error || 'Eslatma qo‘shilmadi');
-    setVehicles((prev) =>
-      prev.map((v) =>
+
+    try {
+      const res = await fetch(`${API_BASE}/api/vehicles/${activeCar.id}/reminders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(preset),
+      });
+      const data = await safeJson(res);
+      const nextList = vehicles.map((v) =>
         v.id === activeCar.id ? { ...v, reminders: [...(v.reminders || []), data] } : v
-      )
-    );
-    notify('Eslatma qo‘shildi');
+      );
+      syncVehicles(nextList, activeCar.id);
+      notify('Eslatma saqlandi');
+    } catch {
+      const km = Number(activeCar.mileage) || 0;
+      const nextDate = new Date();
+      nextDate.setMonth(nextDate.getMonth() + Number(preset.interval_months || 6));
+      const localReminder = {
+        id: `rem-${Date.now()}`,
+        title: preset.title,
+        interval_km: preset.interval_km,
+        interval_months: preset.interval_months,
+        last_done_mileage: km,
+        next_mileage: km + preset.interval_km,
+        next_date: nextDate.toISOString().slice(0, 10),
+      };
+      const nextList = vehicles.map((v) =>
+        v.id === activeCar.id
+          ? { ...v, reminders: [...(v.reminders || []), localReminder] }
+          : v
+      );
+      setOfflineMode(true);
+      syncVehicles(nextList, activeCar.id);
+      notify('Eslatma lokal saqlandi');
+    }
   }
 
   async function completeReminder(id) {
     if (!activeCar) return;
-    const res = await fetch(`${API_BASE}/api/reminders/${id}/done`, { method: 'PATCH' });
-    const updated = await res.json();
-    if (!res.ok) return notify(updated.error || 'Yangilanmadi');
-    setVehicles((prev) =>
-      prev.map((v) =>
+    try {
+      const res = await fetch(`${API_BASE}/api/reminders/${id}/done`, { method: 'PATCH' });
+      const updated = await safeJson(res);
+      const nextList = vehicles.map((v) =>
         v.id === activeCar.id
           ? { ...v, reminders: (v.reminders || []).map((r) => (r.id === id ? updated : r)) }
           : v
-      )
-    );
-    notify('Bajarildi — keyingi muddat yangilandi');
+      );
+      syncVehicles(nextList, activeCar.id);
+      notify('Bajarildi — keyingi muddat yangilandi');
+    } catch {
+      const km = Number(activeCar.mileage) || 0;
+      const nextList = vehicles.map((v) =>
+        v.id === activeCar.id
+          ? {
+              ...v,
+              reminders: (v.reminders || []).map((r) => {
+                if (r.id !== id) return r;
+                const intervalKm = Number(r.interval_km || 8000);
+                const nextDate = new Date();
+                nextDate.setMonth(nextDate.getMonth() + Number(r.interval_months || 6));
+                return {
+                  ...r,
+                  last_done_mileage: km,
+                  next_mileage: Math.max(km, Number(r.next_mileage || 0)) + intervalKm,
+                  next_date: nextDate.toISOString().slice(0, 10),
+                };
+              }),
+            }
+          : v
+      );
+      setOfflineMode(true);
+      syncVehicles(nextList, activeCar.id);
+      notify('Bajarildi (lokal yangilandi)');
+    }
   }
 
   async function deleteReminder(id) {
     if (!activeCar) return;
-    const res = await fetch(`${API_BASE}/api/reminders/${id}`, { method: 'DELETE' });
-    if (!res.ok) return notify('O‘chirib bo‘lmadi');
-    setVehicles((prev) =>
-      prev.map((v) =>
-        v.id === activeCar.id
-          ? { ...v, reminders: (v.reminders || []).filter((r) => r.id !== id) }
-          : v
-      )
+    try {
+      const res = await fetch(`${API_BASE}/api/reminders/${id}`, { method: 'DELETE' });
+      await safeJson(res);
+    } catch {
+      setOfflineMode(true);
+    }
+    const nextList = vehicles.map((v) =>
+      v.id === activeCar.id
+        ? { ...v, reminders: (v.reminders || []).filter((r) => r.id !== id) }
+        : v
     );
+    syncVehicles(nextList, activeCar.id);
     notify('Eslatma o‘chirildi');
   }
 
   return (
     <section className="min-h-[calc(100vh-72px)] w-full bg-[#0f172a] text-slate-100">
-      <div className="w-full space-y-5 px-4 py-6 sm:px-6 lg:px-10">
+      <div className="mx-auto w-full max-w-[1440px] space-y-5 px-4 py-6 sm:px-6 lg:px-10">
         {toast && (
           <div className="fixed bottom-5 right-5 z-50 rounded-xl border border-orange-500/40 bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-xl">
             {toast}
@@ -236,7 +352,16 @@ export default function GarageMaintenance({ onOpenServiceCategory, userKey = 'de
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-white">Garaj va texnik xizmat</h1>
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-2xl font-bold tracking-tight text-white">
+                Garaj va texnik xizmat
+              </h1>
+              {offlineMode && (
+                <span className="rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
+                  Lokal zaxira
+                </span>
+              )}
+            </div>
             <p className="mt-0.5 text-sm text-slate-400">
               Mashinalaringiz probegi, servis muddatlari va eslatmalari
             </p>
@@ -252,9 +377,7 @@ export default function GarageMaintenance({ onOpenServiceCategory, userKey = 'de
           )}
         </div>
 
-        {/* Yuqori Bento qator */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Mening Garajim */}
           <div className="rounded-2xl border border-slate-800 bg-[#162033] p-4 lg:col-span-6">
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-white">
@@ -271,18 +394,26 @@ export default function GarageMaintenance({ onOpenServiceCategory, userKey = 'de
             </div>
 
             {showAddCar && (
-              <form onSubmit={addVehicle} className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-4">
+              <form onSubmit={addVehicle} className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-6">
                 <input
                   value={carForm.name}
                   onChange={(e) => setCarForm({ ...carForm, name: e.target.value })}
-                  placeholder="Chevrolet Cobalt"
+                  placeholder="Chevrolet Monza"
                   className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white outline-none focus:border-orange-500 sm:col-span-2"
                 />
                 <input
                   type="number"
                   value={carForm.year}
                   onChange={(e) => setCarForm({ ...carForm, year: e.target.value })}
+                  placeholder="Yili"
                   className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white outline-none focus:border-orange-500"
+                />
+                <input
+                  type="number"
+                  value={carForm.mileage}
+                  onChange={(e) => setCarForm({ ...carForm, mileage: e.target.value })}
+                  placeholder="Probeg"
+                  className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white outline-none focus:border-orange-500 sm:col-span-2"
                 />
                 <button
                   type="submit"
@@ -334,7 +465,6 @@ export default function GarageMaintenance({ onOpenServiceCategory, userKey = 'de
             </div>
           </div>
 
-          {/* Joriy Probeg */}
           <div className="rounded-2xl border border-slate-800 bg-[#162033] p-4 lg:col-span-3">
             <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-white">
               <Gauge className="h-4 w-4 text-orange-400" />
@@ -365,7 +495,6 @@ export default function GarageMaintenance({ onOpenServiceCategory, userKey = 'de
             )}
           </div>
 
-          {/* Xizmatlar holati */}
           <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-[#162033] p-4 lg:col-span-3">
             <div>
               <div className="text-xs text-slate-400">Xizmatlar holati:</div>
@@ -396,7 +525,6 @@ export default function GarageMaintenance({ onOpenServiceCategory, userKey = 'de
           </div>
         </div>
 
-        {/* Texnik xizmat eslatmalari */}
         <div className="rounded-2xl border border-slate-800 bg-[#162033] p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-sm font-semibold text-white">
