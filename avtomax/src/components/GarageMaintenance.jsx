@@ -178,7 +178,8 @@ export default function GarageMaintenance({ onOpenServiceCategory, userKey = 'de
   }
 
   async function addPreset(preset) {
-    if (!activeCar || existingTitles.has(preset.title.toLowerCase())) return;
+    if (!activeCar) return notify('Avval mashina qo‘shing');
+    if (existingTitles.has(preset.title.toLowerCase())) return;
     const res = await fetch(`${API_BASE}/api/vehicles/${activeCar.id}/reminders`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -225,8 +226,8 @@ export default function GarageMaintenance({ onOpenServiceCategory, userKey = 'de
   }
 
   return (
-    <section className="min-h-[calc(100vh-140px)] bg-[#0f172a] text-slate-100">
-      <div className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6 lg:px-8">
+    <section className="min-h-[calc(100vh-72px)] w-full bg-[#0f172a] text-slate-100">
+      <div className="w-full space-y-5 px-4 py-6 sm:px-6 lg:px-10">
         {toast && (
           <div className="fixed bottom-5 right-5 z-50 rounded-xl border border-orange-500/40 bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-xl">
             {toast}
@@ -319,8 +320,15 @@ export default function GarageMaintenance({ onOpenServiceCategory, userKey = 'de
                 );
               })}
               {!loading && vehicles.length === 0 && (
-                <div className="col-span-3 rounded-xl border border-dashed border-slate-700 p-4 text-center text-xs text-slate-400">
-                  Hali mashina yo‘q — «+ Mashina» tugmasini bosing.
+                <div className="col-span-3 flex flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed border-slate-700 p-5 text-center">
+                  <p className="text-xs text-slate-400">Hali mashina qo‘shilmagan.</p>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddCar(true)}
+                    className="rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-600"
+                  >
+                    + Birinchi mashinani qo‘shish
+                  </button>
                 </div>
               )}
             </div>
@@ -351,7 +359,9 @@ export default function GarageMaintenance({ onOpenServiceCategory, userKey = 'de
                 </form>
               </>
             ) : (
-              <div className="flex h-36 items-center justify-center text-xs text-slate-500">—</div>
+              <div className="flex h-36 flex-col items-center justify-center gap-1 text-center text-xs text-slate-500">
+                <span>Mashina tanlangach, probeg ko‘rinadi</span>
+              </div>
             )}
           </div>
 
@@ -359,7 +369,9 @@ export default function GarageMaintenance({ onOpenServiceCategory, userKey = 'de
           <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-[#162033] p-4 lg:col-span-3">
             <div>
               <div className="text-xs text-slate-400">Xizmatlar holati:</div>
-              <div className="mt-1 text-xl font-bold text-white">{stats.active} faol</div>
+              <div className="mt-1 text-xl font-bold text-white">
+                {activeCar ? `${stats.active} faol` : 'Mashina yo‘q'}
+              </div>
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2.5">
                   <div className="text-lg font-bold text-amber-400">{stats.soon}</div>
@@ -401,7 +413,7 @@ export default function GarageMaintenance({ onOpenServiceCategory, userKey = 'de
                     disabled={!activeCar || exists}
                     onClick={() => addPreset(p)}
                     className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                      exists
+                      !activeCar || exists
                         ? 'cursor-not-allowed border-slate-800 bg-slate-900/40 text-slate-500'
                         : 'border-slate-700 bg-slate-900/80 text-slate-200 hover:border-orange-500 hover:text-orange-300'
                     }`}
@@ -472,7 +484,9 @@ export default function GarageMaintenance({ onOpenServiceCategory, userKey = 'de
               })
             ) : (
               <div className="rounded-xl border border-dashed border-slate-800 p-5 text-center text-xs text-slate-400">
-                Eslatma qo‘shilmagan — yuqoridagi tugmalardan birini bosing.
+                {activeCar
+                  ? 'Eslatma qo‘shilmagan — yuqoridagi tugmalardan birini bosing.'
+                  : 'Avval mashina qo‘shing, keyin eslatmalar faollashadi.'}
               </div>
             )}
           </div>
